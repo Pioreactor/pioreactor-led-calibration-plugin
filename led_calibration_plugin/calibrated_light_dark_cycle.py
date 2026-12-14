@@ -57,11 +57,15 @@ class CalibratedLightDarkCycle(LEDAutomationJobContrib):
         self.minutes_online += 1
         return self.trigger_leds(self.minutes_online)
 
-    def calculate_intensity_percent(self, channel: str) -> float:
+    def calculate_intensity_percent(self, channel: LedChannel) -> float:
 
-        led_calibration = load_active_calibration(self.channel_to_led_device(channel))
+        device = self.channel_to_led_device(channel)
+        # Core's overloads only list built-in devices.
+        led_calibration = load_active_calibration(device)  # type: ignore[call-overload]
+        if led_calibration is None:
+            raise CalibrationError(f"Calibration for {channel} does not exist.")
 
-        intensity_percent = led_calibration.ipredict(self.light_intensity)
+        intensity_percent = led_calibration.y_to_x(self.light_intensity)
 
         return clamp(0, intensity_percent, 100)
 
@@ -126,7 +130,7 @@ class CalibratedLightDarkCycle(LEDAutomationJobContrib):
         else:
             pass
 
-    def set_duration(self, duration: float) -> None:
-        if duration != 1:
+    def set_duration(self, duration: float | str) -> None:
+        if float(duration) != 1:
             self.logger.warning("Duration should be set to 1.")
         super().set_duration(duration)

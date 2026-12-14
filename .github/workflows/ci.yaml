@@ -2,44 +2,48 @@ name: CI
 
 on: [pull_request, push, workflow_dispatch]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true
-      matrix:
-        os: ["ubuntu-latest"]
-        python-version: ["3.9"]
-
+    runs-on: ubuntu-latest
+    services:
+      mqtt:
+        image: eclipse-mosquitto:1.6
+        ports:
+          - 1883:1883
+    env:
+      PIO_VERSION: "26.13.0"
+      TESTING: "1"
+      SKIP_PLUGINS: "1"
+      HARDWARE: "1.2"
+      FIRMWARE: "0.5"
+      MODEL_NAME: pioreactor_40ml
+      MODEL_VERSION: "1.5"
+      DOT_PIOREACTOR: ${{ github.workspace }}/.pioreactor
+      GLOBAL_CONFIG: ${{ github.workspace }}/.pioreactor/config.ini
+      RUN_PIOREACTOR: ${{ github.workspace }}/run
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Setup python
-        uses: actions/setup-python@v2
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            setup.py
+            .github/workflows/ci.yaml
 
-      - name: Install
+      - name: Install test dependencies
+        run: python -m pip install . pytest PyYAML "pioreactor[hardware]==$PIO_VERSION"
+
+      - name: Configure simulated Pioreactor
         run: |
-          pip install -e .
-          pip install -e git+https://github.com/pioreactor/pioreactor.git#egg=pioreactor[worker]
-          pip install pytest fake-rpi
+          mkdir -p "$RUN_PIOREACTOR/cache" "$DOT_PIOREACTOR/storage"
+          curl -fsSL "https://raw.githubusercontent.com/Pioreactor/pioreactor/$PIO_VERSION/config.dev.ini" -o "$GLOBAL_CONFIG"
 
-      - name: Mosquitto MQTT Broker in GitHub Actions
-        uses: Namoshek/mosquitto-github-action@v1
-        with:
-          version: '1.6'
-
-      - name: Create dot_pioreactor folder
-        run: |
-           mkdir -p .pioreactor/storage
-
-      - name: Get config
-        run: wget https://raw.githubusercontent.com/Pioreactor/pioreactor/master/config.dev.ini
-
-      - name: Run tests
-        run: pytest -vv led_calibration_plugin/test_led_calibration.py
-        env:
-          TESTING: 1
-          TMPDIR: /tmp/
+      - run: python -m pytest -q led_calibration_plugin/test_led_calibration.py

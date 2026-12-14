@@ -1,24 +1,29 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-import time
-
 import pytest
+from pioreactor.calibrations import utils
 from pioreactor.exc import CalibrationError
+from pioreactor.structs import PolyFitCoefficients
 from pioreactor.utils import local_intermittent_storage
 from pioreactor.utils import local_persistent_storage
-from pioreactor.utils.timing import current_utc_datetime
 from pioreactor.whoami import get_unit_name
 
 from .calibrated_light_dark_cycle import CalibratedLightDarkCycle
-from .led_calibration import LEDCalibration
+from .led_calibration import LEDCalibrationProtocol
+from .led_calibration import to_struct
 
 
-def pause(n=1) -> None:
-    time.sleep(n * 0.5)
+def test_calibration_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = iter(["linear", 1, 21, 41, 61, 81, 101, "y"])
+    monkeypatch.setattr("click.confirm", lambda *args, **kwargs: True)
+    monkeypatch.setattr(utils, "plot_data", lambda *args, **kwargs: None)
+    monkeypatch.setattr("click.prompt", lambda *args, **kwargs: next(answers))
+    fitted = LEDCalibrationProtocol().run("led_C", max_intensity=50)
+    assert fitted.y_to_x(31) == pytest.approx(15)
 
 
-def test_led_fails_if_calibration_not_present():
+def test_led_fails_if_calibration_not_present() -> None:
     experiment = "test_led_fails_if_calibration_not_present"
     unit = get_unit_name()
 
@@ -46,16 +51,8 @@ def test_set_intensity_au_above_max() -> None:
     experiment = "test_set_intensity_au_above_max"
     unit = get_unit_name()
 
-    cal = LEDCalibration(
-        created_at=current_utc_datetime(),
-        calibrated_on_pioreactor_unit=unit,
-        calibration_name=experiment,
-        curve_data_=[1, 0],
-        curve_type="poly",
-        recorded_data={"x": [0, 1], "y": [0, 1]},
-        x="LED intensity",
-        y="Light sensor reading",
-    )
+    cal = to_struct([0, 100], [0, 100], experiment, unit)
+    cal.curve_data_ = PolyFitCoefficients(coefficients=[1, 0])
     cal.set_as_active_calibration_for_device("led_C")
     cal.set_as_active_calibration_for_device("led_D")
 
@@ -67,28 +64,22 @@ def test_set_intensity_au_above_max() -> None:
         unit=unit,
         experiment=experiment,
     ) as lc:
-        pause(10)
+        lc.trigger_leds(0)
         assert lc.light_intensity == 1500  # test returns light_intensity (au)
 
         lc.set_light_intensity(2000)
 
         assert lc.light_intensity == 2000
+        with local_intermittent_storage("leds") as cache:
+            assert cache.getfloat("C") == cache.getfloat("D") == 100.0
 
 
 def test_set_intensity_au_negative() -> None:
     experiment = "test_set_intensity_au_negative"
     unit = get_unit_name()
 
-    cal = LEDCalibration(
-        created_at=current_utc_datetime(),
-        calibrated_on_pioreactor_unit=unit,
-        calibration_name=experiment,
-        curve_data_=[1, 0],
-        curve_type="poly",
-        recorded_data={"x": [0, 1], "y": [0, 1]},
-        x="LED intensity",
-        y="Light sensor reading",
-    )
+    cal = to_struct([0, 100], [0, 100], experiment, unit)
+    cal.curve_data_ = PolyFitCoefficients(coefficients=[1, 0])
     cal.set_as_active_calibration_for_device("led_C")
     cal.set_as_active_calibration_for_device("led_D")
 
@@ -102,8 +93,8 @@ def test_set_intensity_au_negative() -> None:
     ) as lc:
 
         assert lc.light_intensity == -1
-        pause(8)
+        lc.trigger_leds(0)
 
         with local_intermittent_storage("leds") as led_cache:
-            assert float(led_cache["C"]) == 0.0
-            assert float(led_cache["D"]) == 0.0
+            assert led_cache.getfloat("C") == 0.0
+            assert led_cache.getfloat("D") == 0.0

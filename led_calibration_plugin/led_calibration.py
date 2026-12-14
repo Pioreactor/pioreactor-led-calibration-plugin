@@ -108,8 +108,6 @@ def start_recording(channel: pt.LedChannel, min_intensity, max_intensity):
 
 
 def to_struct(
-    curve_data_: list[float],
-    curve_type: str,
     lightprobe_readings: list[float],
     led_intensities: list[float],
     name: str,
@@ -119,8 +117,7 @@ def to_struct(
         created_at=current_utc_datetime(),
         calibrated_on_pioreactor_unit=unit,
         calibration_name=name,
-        curve_data_=curve_data_,
-        curve_type=curve_type,
+        curve_data_=structs.PolyFitCoefficients(coefficients=[]),
         x="LED intensity",
         y="Light sensor reading",
         recorded_data={"x": led_intensities, "y": lightprobe_readings},
@@ -130,11 +127,11 @@ def to_struct(
 
 
 ## general schematic of what's gonna happen
-def run_led_calibration(target_device: str, min_intensity: float, max_intensity: float):
+def run_led_calibration(
+    target_device: str, min_intensity: float, max_intensity: float
+) -> LEDCalibration:
     unit = get_unit_name()
     experiment = get_testing_experiment_name()
-    curve_data_: list[float] = []
-    curve_type = "poly"
 
     if any(is_pio_job_running(["stirring", "od_reading"])):
         raise ValueError("Stirring and OD reading should be turned off.")
@@ -148,12 +145,10 @@ def run_led_calibration(target_device: str, min_intensity: float, max_intensity:
 
         # retrieve readings from the light probe and list of led intensities
         lightprobe_readings, led_intensities = start_recording(
-            channel, min_intensity, max_intensity
+            channel, float(min_intensity), float(max_intensity)
         )
 
         cal = to_struct(
-            curve_data_,
-            curve_type,
             lightprobe_readings,
             led_intensities,
             name,
